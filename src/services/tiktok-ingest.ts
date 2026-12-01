@@ -75,9 +75,21 @@ export async function ingestTikTokReadings(
     .first();
   const timestamp = recentBulk ? new Date(recentBulk.timestamp) : new Date();
 
+  // Only the channel rows named in this batch. Reading every active TikTok
+  // row put one bind parameter per row into the day-pin lookup below, and
+  // Discover adds a row for every room it finds: past 65,535 rows Postgres
+  // refused the query and no event reading was stored (2026-11-24).
+  const wanted = [
+    ...new Set(readings.map((r) => (r.identifier || '').toLowerCase().replace(/^@/, '')).filter(Boolean)),
+  ];
+  if (wanted.length === 0) return result;
   const dbChannels = await db('channels')
     .where('platform', 'tiktok')
     .where('is_active', true)
+    .whereRaw(
+      `lower(regexp_replace(channel_identifier, '^@', '')) in (${wanted.map(() => '?').join(', ')})`,
+      wanted,
+    )
     .select('id', 'series_id', 'channel_identifier', 'language', 'region');
   const channelMap = new Map<string, typeof dbChannels>();
   for (const ch of dbChannels) {
